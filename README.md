@@ -1,61 +1,47 @@
 # ycombinator
 
-Free stand-in for the paid `ycombinator` API listing in the Openoid catalog (6
-endpoints, listed at $0.01/call). Native Openoid free handlers, no key, no
+Free stand-in for the paid `ycombinator` API listing in the Openoid catalog
+(listed at $0.01/call, x402): same endpoints and parameter names, no key, no
 account, no payment. Sources are the public Y Combinator directory pages and the
-Algolia search index those pages publish; see `BRIEF.md` for the measurements and
-`AGENTS.md` for the contract.
+Algolia search index those pages publish. See [`BRIEF.md`](BRIEF.md) for the
+canonical endpoint list, agent metadata and hosting contract,
+[`UPSTREAM.md`](UPSTREAM.md) for the historical reverse-engineering brief, and
+[`AGENTS.md`](AGENTS.md) for editing rules.
 
 ## Run it
 
 ```sh
-node server.mjs            # PORT env, default 8080
-curl -s localhost:8080/health
-curl -s localhost:8080/openapi.json
+node server.mjs            # PORT env (default 8080), HOST env (default 0.0.0.0)
+node test/smoke.mjs        # live, exits 0 and prints "59 ok"
+```
+
+```sh
 curl -s -X POST localhost:8080/v1/run -H 'content-type: application/json' \
   -d '{"endpoint":"ycombinator--search-companies","input":{"batch":"Winter 2024","industry":"Fintech","limit":3}}'
-node test/smoke.mjs        # live origin, prints "59 ok", exits 0
 ```
 
 `POST /v1/run` answers `{ ok: true, endpoint, data }` or
 `{ ok: false, error: { code, message } }` with `400 invalid_input`, `404
-not_found`, `502 upstream_error|upstream_invalid`, `504 timeout`.
+not_found`, `502 upstream_error|upstream_invalid`, `504 timeout`. The server and
+the gateway both accept the raw repo id `ycombinator--search-companies`; the
+gateway canonical form is `ycombinator--search_companies`.
 
-## What is here
+`handler.mjs` exports `PROVIDER`, `ENDPOINTS`, `HANDLERS`; each handler lives in
+`endpoints/<id>.mjs` and imports the shared helpers in `lib.mjs` (fetch with byte
+cap and bounded 5-minute cache, `data-page` props parser, Algolia client). Node 22
+built-ins only, no dependencies; responses are typed JSON, never raw HTML.
 
-`handler.mjs` exports `PROVIDER`, `ENDPOINTS`, `HANDLERS` in the shape
-`~/projects/openoid/src/free-data.mjs` uses, so Openoid can serve these rows as
-native free handlers. Each handler lives in `endpoints/<id>.mjs` and imports the
-shared helpers in `lib.mjs` (fetch with a byte cap and a 5-minute cache, the
-`data-page` props parser, the Algolia client). Node 22 built-ins only, no
-dependencies.
+## Sources and policy
 
-| endpoint id | source, one request per call |
-| --- | --- |
-| `ycombinator--get-company` | `www.ycombinator.com/companies/<slug>` → `data-page` props |
-| `ycombinator--get-partners` | `www.ycombinator.com/people` → `data-page` props |
-| `ycombinator--get-person-detail` | `www.ycombinator.com/people/<slug>` → `data-page` props |
-| `ycombinator--search-companies` | Algolia `YCCompany_production` |
-| `ycombinator--search-founders` | Algolia `YCUsers_production` |
-| `ycombinator--search-jobs` | `www.workatastartup.com/jobs/role/<role>` → `data-page` props |
-
-Parameter names are the ones in `BRIEF.md`, unchanged. Responses are typed JSON;
-raw HTML is never returned.
-
-### Sources and policy
-
-- `robots.txt` on `www.ycombinator.com` disallows `/companies?*`, so no filtered
-  company page is scraped. Company profiles use `/companies/<slug>` (allowed) and
-  search goes to the Algolia index instead, which is the free API the YC site
-  itself calls.
-- The Algolia key is a public search key published in the `/companies` and
-  `/founders` pages. `lib.mjs` reads it from the page and re-reads it once if
-  Algolia answers 401/403, because YC rotates it (the embedded keys currently
-  expire in early 2027).
-- `www.workatastartup.com/robots.txt` is `Disallow:` (everything allowed).
+- `robots.txt` on `www.ycombinator.com` disallows `/companies?*`, so filtered
+  company pages are not scraped; profiles use `/companies/<slug>` (allowed) and
+  search uses the Algolia index the site itself calls. `www.workatastartup.com`
+  allows everything.
+- The Algolia key is the public search key published in the `/companies` and
+  `/founders` pages; `lib.mjs` reads it from the page and re-reads it once on
+  401/403 because YC rotates it (embedded keys expire in early 2027).
 - One upstream request per handler call, descriptive User-Agent, and a 5-minute
-  in-process cache keyed by URL so the smoke test and repeat callers do not
-  re-fetch the 178 KB people page.
+  bounded in-process cache keyed by URL.
 
 ## What is missing versus the paid version
 
@@ -91,13 +77,3 @@ raw HTML is never returned.
   re-encodes it as `%20`.
 - **No write access, no saved searches, no contact details** — the paid listing
   does not offer these either; nothing is fabricated to look like it does.
-
-## Layout
-
-```
-handler.mjs            PROVIDER / ENDPOINTS / HANDLERS, with an import-time row check
-server.mjs             node:http, /health, /openapi.json, POST /v1/run
-lib.mjs                fetch+cache, data-page parser, Algolia client, slug/parameter guards
-endpoints/*.mjs        one module per handler: { row, handler }
-test/smoke.mjs         live shape assertions, 8 requests over the origin (7 handler calls)
-```
