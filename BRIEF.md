@@ -32,8 +32,8 @@ Brief v1, 2026-12-15. Hosted service `ycombinator` (compose project `openoid-gat
 - `GET /openapi.json` → OpenAPI 3.1.0 document with `/health`, `/openapi.json` and `/v1/run`, plus `components.schemas` keyed by endpoint id
 - `POST /v1/run` `{"endpoint":"<repo id>","input":{…}}` → `{"ok":true,"endpoint","data"}` or `{"ok":false,"error":{"code","message"}}`; `input` must be a JSON object
 - HTTP status map: `400` `invalid_input` (malformed JSON/body, non-POST `/v1/run`, bad input or unknown role), `404` `not_found` (unknown endpoint or route), `502` `upstream_error` | `upstream_invalid` (unexpected errors are masked to this), `504` `timeout`
-- body limit 64 KiB; upstream timeout 20 s default (15 s Algolia); follows redirects
-- cache: in-process 5-minute TTL keyed by URL, capped at 16 entries; one upstream request per handler call, except an Algolia key re-read and one re-query on `401`/`403` when the public key rotates
+- body limit 64 KiB; upstream timeout 20 s default and one overall 20 s Algolia budget shared by the key-page fetch, the query, the `401`/`403` key re-read and the retry (under the gateway's 25 s ceiling; each request capped at `min(per-request cap, remaining)` and an exhausted budget raises `timeout` → `504`); follows redirects
+- cache: in-process 5-minute TTL keyed by URL, true LRU capped at 16 entries, single-flight coalescing of concurrent identical fetches (errors propagate, never cached); one upstream request per handler call, except a `401`/`403` fresh key re-read that bypasses the cache and one re-query when the public key rotates
 
 ## Upstream
 - `https://www.ycombinator.com` — `/companies/<slug>` and `/people` and `/people/<slug>` pages (`data-page` props); `/companies` and `/founders` supply the public Algolia key

@@ -12,6 +12,7 @@ canonical endpoint list, agent metadata and hosting contract,
 
 ```sh
 node server.mjs            # PORT env (default 8080), HOST env (default 0.0.0.0)
+node test/unit.mjs         # offline, stubs fetch, prints "unit ok"
 node test/smoke.mjs        # live, exits 0 and prints "59 ok"
 ```
 
@@ -28,8 +29,9 @@ gateway canonical form is `ycombinator--search_companies`.
 
 `handler.mjs` exports `PROVIDER`, `ENDPOINTS`, `HANDLERS`; each handler lives in
 `endpoints/<id>.mjs` and imports the shared helpers in `lib.mjs` (fetch with byte
-cap and bounded 5-minute cache, `data-page` props parser, Algolia client). Node 22
-built-ins only, no dependencies; responses are typed JSON, never raw HTML.
+cap, single-flight 5-minute LRU cache capped at 16 entries, `data-page` props
+parser, Algolia client with one 20 s overall timeout budget). Node 22 built-ins
+only, no dependencies; responses are typed JSON, never raw HTML.
 
 ## Sources and policy
 
@@ -38,10 +40,11 @@ built-ins only, no dependencies; responses are typed JSON, never raw HTML.
   search uses the Algolia index the site itself calls. `www.workatastartup.com`
   allows everything.
 - The Algolia key is the public search key published in the `/companies` and
-  `/founders` pages; `lib.mjs` reads it from the page and re-reads it once on
-  401/403 because YC rotates it (embedded keys expire in early 2027).
+  `/founders` pages; `lib.mjs` reads it from the page and re-reads it fresh from
+  the network once on 401/403 because YC rotates it (embedded keys expire in
+  early 2027).
 - One upstream request per handler call, descriptive User-Agent, and a 5-minute
-  bounded in-process cache keyed by URL.
+  LRU in-process cache (capped at 16, single-flight per URL).
 
 ## What is missing versus the paid version
 
