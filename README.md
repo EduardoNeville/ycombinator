@@ -11,7 +11,8 @@ canonical endpoint list, agent metadata and hosting contract,
 ## Run it
 
 ```sh
-node server.mjs            # PORT env (default 8080), HOST env (default 0.0.0.0)
+node server.mjs            # PORT env (default 8080; PORT=0 binds an ephemeral port), HOST env (default 0.0.0.0)
+node test/contract.mjs     # offline HTTP contract, exits 0 and prints "contract ok"
 node test/smoke.mjs        # live, exits 0 and prints "59 ok"
 ```
 
@@ -22,7 +23,8 @@ curl -s -X POST localhost:8080/v1/run -H 'content-type: application/json' \
 
 `POST /v1/run` answers `{ ok: true, endpoint, data }` or
 `{ ok: false, error: { code, message } }` with `400 invalid_input`, `404
-not_found`, `502 upstream_error|upstream_invalid`, `504 timeout`. The server and
+not_found`, `502 upstream_error|upstream_invalid`, `504 timeout`. Every response is
+JSON with `cache-control: no-store` and a 64 KiB request body cap. The server and
 the gateway both accept the raw repo id `ycombinator--search-companies`; the
 gateway canonical form is `ycombinator--search_companies`.
 
