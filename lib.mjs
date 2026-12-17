@@ -13,7 +13,36 @@ export class ToolError extends Error {
 const UA = 'OpenoidBot/0.1 (+https://openoid.eduardoneville.com; free ycombinator stand-in)';
 const MAX_BYTES = 4_000_000;
 const TTL_MS = 5 * 60_000;
+const CACHE_MAX = 16;
 const cache = new Map();
+const inFlight = new Map();
+
+// The gateway cuts a call at 25 s, so every Algolia request shares one 20 s deadline.
+const timeoutError = () => new ToolError('timeout', 'upstream request budget exhausted');
+const budgetLeft = (deadline, cap) => {
+  const left = deadline - Date.now();
+  if (left <= 0) throw timeoutError();
+  return Math.min(cap, left);
+};
+
+const cacheGet = (url) => {
+  const hit = cache.get(url);
+  if (!hit) return null;
+  if (Date.now() - hit.at >= TTL_MS) {
+    cache.delete(url);
+    return null;
+  }
+  // Re-insert so Map order is LRU order.
+  cache.delete(url);
+  cache.set(url, hit);
+  return hit.doc;
+};
+
+const cacheSet = (url, doc) => {
+  cache.delete(url);
+  cache.set(url, { at: Date.now(), doc });
+  while (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value);
+};
 
 // One partner slug really is "vivian-midha shen" (upstream url is %20-encoded), so a
 // single space is allowed and callers percent-encode it when building the path.
@@ -25,24 +54,39 @@ export const safeSlug = (value, label = 'slug') => {
   return s.toLowerCase();
 };
 
-// One request per handler call is the rule; a short cache keeps the smoke test
-// and repeat callers from re-fetching the same 178 KB partner page.
-export async function fetchDoc(url, { accept = 'text/html', timeoutMs = 20_000, maxBytes = MAX_BYTES } = {}) {
-  const hit = cache.get(url);
-  if (hit && Date.now() - hit.at < TTL_MS) return hit.doc;
-  const res = await fetch(url, {
-    headers: { 'user-agent': UA, accept, 'accept-language': 'en' },
-    signal: AbortSignal.timeout(timeoutMs),
-    redirect: 'follow',
-  });
-  if (!res.ok) {
-    throw new ToolError(res.status === 404 ? 'not_found' : 'upstream_error', `upstream responded ${res.status}`, { status: res.status, url });
+// One request per handler call is the rule; a short LRU cache keeps the smoke
+// test and repeat callers from re-fetching the same 178 KB partner page.
+// `fresh` skips the cache read and in-flight join (used to re-read a rotated
+// Algolia key) and still stores the new doc. `deadline` (epoch ms) caps timeoutMs.
+export async function fetchDoc(url, { accept = 'text/html', timeoutMs = 20_000, maxBytes = MAX_BYTES, fresh = false, deadline } = {}) {
+  if (!fresh) {
+    const hit = cacheGet(url);
+    if (hit) return hit;
+    const pending = inFlight.get(url);
+    if (pending) return pending;
   }
-  const buf = Buffer.from(await res.arrayBuffer());
-  const doc = { finalUrl: res.url || url, status: res.status, text: buf.subarray(0, maxBytes).toString('utf8'), truncated: buf.length > maxBytes, bytes: buf.length };
-  if (cache.size > 16) cache.delete(cache.keys().next().value);
-  cache.set(url, { at: Date.now(), doc });
-  return doc;
+  const ms = deadline === undefined ? timeoutMs : budgetLeft(deadline, timeoutMs);
+  const request = (async () => {
+    const res = await fetch(url, {
+      headers: { 'user-agent': UA, accept, 'accept-language': 'en' },
+      signal: AbortSignal.timeout(ms),
+      redirect: 'follow',
+    });
+    if (!res.ok) {
+      throw new ToolError(res.status === 404 ? 'not_found' : 'upstream_error', `upstream responded ${res.status}`, { status: res.status, url });
+    }
+    const buf = Buffer.from(await res.arrayBuffer());
+    const doc = { finalUrl: res.url || url, status: res.status, text: buf.subarray(0, maxBytes).toString('utf8'), truncated: buf.length > maxBytes, bytes: buf.length };
+    cacheSet(url, doc);
+    return doc;
+  })();
+  if (fresh) return request;
+  inFlight.set(url, request);
+  try {
+    return await request;
+  } finally {
+    inFlight.delete(url);
+  }
 }
 
 export async function fetchJson(url, accept = 'application/json', opts = {}) {
@@ -82,11 +126,11 @@ const KEY_SOURCE = {
 };
 const keys = new Map();
 
-export async function algoliaKey(index, fresh = false) {
+export async function algoliaKey(index, fresh = false, deadline) {
   if (!fresh && keys.has(index)) return keys.get(index);
   const source = KEY_SOURCE[index];
   if (!source) throw new ToolError('invalid_input', `unknown index ${index}`);
-  const html = (await fetchDoc(source)).text;
+  const html = (await fetchDoc(source, { fresh, deadline })).text;
   const m = html.match(/AlgoliaOpts = (\{[^}]*\})/);
   if (!m) throw new ToolError('upstream_invalid', 'could not find the public Algolia key on the YC page');
   const key = JSON.parse(m[1]).key;
@@ -95,14 +139,17 @@ export async function algoliaKey(index, fresh = false) {
   return key;
 }
 
+const ALGOLIA_BUDGET_MS = 20_000;
+
 export async function algolia(index, body) {
+  const deadline = Date.now() + ALGOLIA_BUDGET_MS;
   for (const fresh of [false, true]) {
-    const key = await algoliaKey(index, fresh);
+    const key = await algoliaKey(index, fresh, deadline);
     const res = await fetch(`https://${ALGOLIA_APP}-dsn.algolia.net/1/indexes/${index}/query`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-algolia-application-id': ALGOLIA_APP, 'x-algolia-api-key': key, 'user-agent': UA },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(budgetLeft(deadline, 15_000)),
     });
     if (res.ok) return res.json();
     // A rotated key is the one failure worth a second attempt.

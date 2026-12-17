@@ -10,6 +10,7 @@ project. Facts live in `BRIEF.md` (hosting contract, canonical ids, runtime),
 
 ```sh
 node --check handler.mjs server.mjs lib.mjs endpoints/*.mjs
+node test/unit.mjs                           # offline transport unit test; prints "unit ok"
 node test/contract.mjs                       # offline HTTP contract; exits 0, prints "contract ok"
 node test/smoke.mjs                          # live upstream; exits 0, prints "59 ok"
 PORT=18082 HOST=127.0.0.1 node server.mjs    # local contract check
