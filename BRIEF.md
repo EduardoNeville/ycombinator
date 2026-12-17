@@ -55,6 +55,7 @@ None. Keyless; no env vars beyond `PORT`/`HOST`. The Algolia public search key i
 
 ## Verification
 - `node test/smoke.mjs` (live, 6 handlers, 8 upstream requests) → `59 ok`, exits 0
+- `node test/contract.mjs` (offline HTTP contract, no upstream calls) → `contract ok`, exits 0
 - contract check: `GET /health` reports `provider: "ycombinator"`, `endpoints: 6`; `GET /openapi.json` has 6 `components.schemas`; `POST /v1/run` with `{"endpoint":"ycombinator--search-companies","input":{"query":"stripe","limit":1}}` returns `ok: true` and `data.companies[0].name === "Stripe"`
 - both must pass before the gateway registers the provider
 

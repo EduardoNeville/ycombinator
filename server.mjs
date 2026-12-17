@@ -3,7 +3,7 @@ import { createServer } from 'node:http';
 import { ToolError } from './lib.mjs';
 import { PROVIDER, ENDPOINTS, HANDLERS } from './handler.mjs';
 
-const PORT = Number(process.env.PORT) || 8080;
+const PORT = Number(process.env.PORT ?? 8080);
 const HOST = process.env.HOST || '0.0.0.0';
 const BODY_LIMIT = 64 * 1024;
 
@@ -14,7 +14,7 @@ const TIMEOUT_MESSAGE = 'the upstream request timed out';
 
 const send = (res, status, body) => {
   const text = JSON.stringify(body);
-  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(text) });
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'content-length': Buffer.byteLength(text) });
   res.end(text);
 };
 
@@ -131,4 +131,4 @@ const server = createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, HOST, () => console.log(`${PROVIDER.id} stand-in listening on ${HOST}:${PORT}`));
+server.listen(PORT, HOST, () => console.log(`${PROVIDER.id} stand-in listening on ${HOST}:${server.address().port}`));
